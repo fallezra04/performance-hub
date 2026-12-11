@@ -15,8 +15,9 @@ Aplikasi ini adalah versi web dari proyek skripsi Teknik Informatika. Fokusnya t
 - **Pemilihan model AI** — model Gemini free tier bisa diganti dari tab Coach atau Pengaturan. Pilihan disimpan di `localStorage` dan dikirim bersama setiap permintaan; server memvalidasi id dan memakai model default bila tidak dikenal.
 - **Pengaturan dengan simpan/batal** — perubahan profil dan model AI di tab Pengaturan ditahan sebagai draft. Bilah **Simpan perubahan / Batalkan** muncul selama ada perubahan, dan perpindahan tab memunculkan dialog simpan, buang, atau tetap di halaman.
 - **AI sebagai enricher** — `/api/ai/plan` menerima draft rule-based mode lomba; hasil AI hanya dipakai bila lolos validator. Timeout, kuota habis, atau JSON rusak → draft dipakai. Jadwal harian selalu dibuat mesin aturan agar pola mingguan konsisten.
+- **Login Google (opsional)** — halaman `/login` memakai Supabase Auth. Sesi disimpan sebagai cookie http-only oleh `@supabase/ssr`, callback ditukar di server, dan data latihan dipisahkan per akun di browser. Selama provider Google belum diaktifkan, aplikasi tetap bisa dipakai lewat **mode tamu**.
 - **Mode demo** — 12 minggu data lari sintetis untuk demonstrasi tanpa kredensial Strava.
-- **Tanpa akun** — profil, aktivitas, metrik, rencana, dan chat disimpan di `localStorage` browser. Token Strava disimpan di server pada tabel Supabase `app_store` (fallback file lokal bila Supabase belum siap).
+- **Penyimpanan lokal per akun** — profil, aktivitas, metrik, rencana, dan chat disimpan di `localStorage`. Tamu memakai key lama; akun Google memakai key berakhiran user id. Token Strava disimpan di server pada tabel Supabase `app_store` (fallback file lokal bila Supabase belum siap).
 
 ## Arsitektur
 
@@ -26,20 +27,24 @@ Satu aplikasi Next.js (App Router) yang menggabungkan UI dan API — tidak ada s
 Browser
 ├─ React 19 + Tailwind 4 (App Router)
 │  ├─ mesin aturan TypeScript (builder, validator, beban, pace)
-│  ├─ localStorage: performancehub.web.v1
+│  ├─ Supabase Auth (cookie sesi via @supabase/ssr)
+│  ├─ localStorage per akun
 │  └─ fetch ke /api/*
 └─ Next.js route handlers
-   ├─ /api/strava/*   → Strava API v3
-   ├─ /api/ai/*       → Gemini API
-   └─ /api/*          → Supabase (tabel app_store)
+   ├─ /proxy.ts         → refresh sesi Supabase
+   ├─ /auth/*           → callback OAuth Google, keluar, mode tamu
+   ├─ /api/strava/*     → Strava API v3
+   ├─ /api/ai/*         → Gemini API
+   └─ /api/*            → Supabase (tabel app_store)
 ```
 
 Keputusan penting:
 
-- **Rahasia tidak pernah sampai ke browser.** `STRAVA_CLIENT_SECRET`, `GEMINI_API_KEY`, dan `SUPABASE_SECRET_KEY` hanya dibaca di route handler server. `SUPABASE_PUBLISHABLE_KEY` aman untuk klien tetapi belum dipakai.
+- **Rahasia tidak pernah sampai ke browser.** `STRAVA_CLIENT_SECRET`, `GEMINI_API_KEY`, dan `SUPABASE_SECRET_KEY` hanya dibaca di route handler server. `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` memang publik dan hanya dipakai untuk Supabase Auth.
 - **Aturan di kode, bukan di prompt.** Prompt bisa gagal dipatuhi; validator tidak.
-- **Data latihan milik pengguna browser.** Tidak ada sinkronisasi antar perangkat; menghapus data browser berarti menghapus profil dan rencana. Hanya token OAuth Strava yang hidup di Supabase agar callback OAuth tetap bekerja setelah restart server.
-- **Callback OAuth kembali ke halaman utama** (`/?strava=ok&key=...`), bukan deep link aplikasi Android.
+- **Data latihan milik pengguna browser.** Tidak ada sinkronisasi antar perangkat; menghapus data browser berarti menghapus profil dan rencana. Setiap akun Google punya key `localStorage` sendiri, dan data tamu dipindahkan ke akun pertama yang masuk. Hanya token OAuth Strava yang hidup di Supabase agar callback OAuth tetap bekerja setelah restart server.
+- **Sesi login di cookie, bukan localStorage.** `@supabase/ssr` menyimpan token di cookie http-only; `src/proxy.ts` memperbarui sesi di setiap navigasi.
+- **Callback OAuth kembali ke halaman utama** (`/?strava=ok&key=...`), bukan deep link aplikasi Android. Callback Google memakai `/auth/callback?next=/`.
 
 ## Struktur folder
 
@@ -49,18 +54,24 @@ Keputusan penting:
 ├─ supabase/
 │  └─ migrations/            # SQL tabel app_store (jalankan via SQL Editor)
 └─ web/
-   ├─ src/app/               # layout, halaman utama, globals.css, route handler
+   ├─ src/app/               # layout, halaman utama, login, globals.css, route handler
+   │  ├─ login/              # halaman masuk Google / tamu
+   │  ├─ auth/               # callback OAuth dan signout
    │  └─ api/
+   │     ├─ auth/guest/      # aktifkan mode tamu
    │     ├─ health/
    │     ├─ strava/{authorize,callback,status,activities,disconnect}/
    │     └─ ai/{plan,chat}/
-   ├─ src/components/        # shell, onboarding, today, plan, session, activities, coach, settings
+   ├─ src/components/        # shell, onboarding, today, plan, session, activities, coach, settings, login
    ├─ src/lib/
    │  ├─ engines/            # load, pace, plan-builder, plan-rules, daily, session-spec
-   │  ├─ data.ts             # localStorage, sync, demo seed, alur rencana & chat
+   │  ├─ supabase/           # client browser, server, proxy refresh, config, provider check
+   │  ├─ auth.ts             # tipe viewer, pesan error, validasi next path
+   │  ├─ data.ts             # localStorage per akun, sync, demo seed, alur rencana & chat
    │  ├─ plan-edit.ts        # ubah sesi harian, terapkan pola, peringatan jadwal
    │  ├─ api-client.ts       # pemanggilan API dari browser
    │  └─ types.ts
+   ├─ src/proxy.ts           # refresh cookie sesi Supabase
    ├─ src/server/            # config, supabase, store token, Strava, AI, prompt, validasi
    ├─ .env.example
    └─ next.config.ts
@@ -86,6 +97,8 @@ npm run dev
 ```
 
 Buka <http://localhost:3000>.
+
+Bila `NEXT_PUBLIC_SUPABASE_URL` dan `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` terisi, halaman pertama adalah `/login`. Tekan **Lanjutkan dengan Google** atau **Lanjut sebagai tamu**; tamu tetap bisa mencoba seluruh fitur tanpa akun.
 
 Tanpa kredensial Strava, buat profil lalu pilih **Pakai data demo** di layar koneksi untuk mencoba seluruh alur.
 
@@ -139,9 +152,11 @@ Model yang sudah tidak tersedia untuk pengguna baru (mis. `gemini-2.5-flash`) ak
 | `ALLOWED_DEV_ORIGINS` | opsional | Origin tambahan untuk `next dev` (hostname saja, dipisah koma). IP LAN terdeteksi otomatis. |
 | `DATA_DIR` | opsional | Lokasi penyimpanan token OAuth cadangan bila Supabase tidak tersedia. Default `./.data`. |
 | `SUPABASE_URL` | opsional | URL project, mis. `https://<ref>.supabase.co`. Tanpa ini penyimpanan memakai file lokal. |
-| `SUPABASE_PUBLISHABLE_KEY` | opsional | Key publik (`sb_publishable_...`). Aman di klien, belum dipakai server. |
+| `SUPABASE_PUBLISHABLE_KEY` | opsional | Key publik (`sb_publishable_...`). Aman di klien dan dipakai server untuk cek koneksi. |
 | `SUPABASE_SECRET_KEY` | opsional | Key rahasia (`sb_secret_...`) untuk menulis ke tabel `app_store`. Hanya server. |
-| `SUPABASE_JWKS_URL` | opsional | JWKS Auth, disiapkan untuk verifikasi JWT bila login Supabase ditambahkan. |
+| `SUPABASE_JWKS_URL` | opsional | JWKS Auth. `@supabase/ssr` menemukannya otomatis dari project URL; isi hanya bila memakai JWKS kustom. |
+| `NEXT_PUBLIC_SUPABASE_URL` | login | URL project yang sama, dibaca browser untuk Supabase Auth. |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | login | Publishable key yang sama, dibaca browser. Bukan secret key. |
 
 ### Strava OAuth
 
@@ -162,6 +177,8 @@ Langkah aktivasi:
    SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
    SUPABASE_SECRET_KEY=sb_secret_...
    SUPABASE_JWKS_URL=https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json
+   NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
+   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
    ```
 
 2. Buka **SQL Editor** di dashboard Supabase, tempel isi `supabase/migrations/20261211000000_app_store.sql`, lalu **Run**.
@@ -179,14 +196,48 @@ Catatan keamanan:
 - `SUPABASE_SECRET_KEY` melewati RLS. Hanya boleh ada di `.env` server, jangan diberi prefix `NEXT_PUBLIC_`, dan jangan di-commit.
 - Tabel `app_store` mengaktifkan RLS tanpa policy, sehingga publishable/anon key tidak bisa membaca token. Hanya secret key (route handler) yang punya akses.
 - Bila SQL belum dijalankan, server mencatat peringatan `PGRST205` lalu memakai file lokal agar aplikasi tetap bisa dipakai.
-- `SUPABASE_JWKS_URL` baru disiapkan untuk verifikasi JWT; login Supabase Auth belum diaktifkan.
+- `SUPABASE_JWKS_URL` opsional; `@supabase/ssr` menemukan JWKS otomatis dari project URL saat memverifikasi token.
+
+### Login Google (Supabase Auth)
+
+Halaman `/login` menawarkan **Lanjutkan dengan Google** (Supabase Auth) dan **Lanjut sebagai tamu**. Login Google butuh konfigurasi sekali di Google Cloud Console dan dashboard Supabase; tanpa itu tombol Google dinonaktifkan dan mode tamu tetap tersedia.
+
+1. **Google Cloud Console** → *APIs & Services* → *Credentials* → *Create credentials* → *OAuth client ID* → **Web application**.
+   - *Authorized JavaScript origins*: `http://localhost:3000` dan URL produksi.
+   - *Authorized redirect URIs*: `https://<project-ref>.supabase.co/auth/v1/callback`.
+   - Salin **Client ID** dan **Client Secret**.
+2. **Supabase Dashboard** → *Authentication* → *Providers* → **Google**: aktifkan provider, tempel Client ID/Secret, lalu **Save**.
+3. **Authentication** → *URL Configuration*:
+   - *Site URL*: `http://localhost:3000` (ganti dengan URL produksi saat deploy).
+   - *Redirect URLs*: `http://localhost:3000/auth/callback` dan `https://<domain-produksi>/auth/callback`. Tambahkan URL LAN atau tunnel bila menguji dari HP.
+4. Isi `web/.env` lalu restart `npm run dev`:
+
+   ```dotenv
+   NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
+   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+   ```
+
+5. Buka <http://localhost:3000/login>, tekan **Lanjutkan dengan Google**, setujui izin, dan aplikasi kembali ke halaman utama. Sesi ditukar di `/auth/callback`; parameter `next` (bila ada) hanya menerima path internal agar tidak menjadi open redirect.
+6. Verifikasi: `GET /api/health` → `auth.configured` bernilai `true`. Halaman login juga mengecek `GET /auth/v1/settings`; bila provider Google masih mati, muncul peringatan **Provider Google belum diaktifkan di Supabase** sebelum tombol ditekan.
+
+Perilaku akun:
+
+- **Mode tamu** menyetel cookie `ph_guest` (30 hari) dan memakai key `localStorage` lama `performancehub.web.v1`. Login Google menghapus cookie tamu melalui proxy.
+- Saat akun Google pertama kali masuk, data tamu dipindahkan ke key `performancehub.web.v1.user.<uuid>`. Akun berikutnya memakai key masing-masing.
+- **Keluar** (`POST /auth/signout`, tombol di Pengaturan) hanya menghapus sesi. Profil, rencana, dan riwayat akun tetap tersimpan dan pulih saat masuk lagi.
+- Pesan error Supabase diterjemahkan ke langkah perbaikan: provider belum aktif, redirect URI tidak cocok, client secret salah, izin dibatalkan, atau sesi kedaluwarsa.
+- Bila Supabase Auth belum dikonfigurasi, aplikasi berjalan seperti sebelumnya tanpa gate login (semua orang otomatis tamu).
 
 
 ## API
 
 | Method | Path | Fungsi |
 | --- | --- | --- |
-| GET | `/api/health` | Status server, versi, mode AI, dan backend penyimpanan. `?deep=1` mem-ping Supabase. |
+| GET | `/login` | Halaman masuk Google atau tamu. |
+| GET | `/auth/callback` | Menukar code OAuth Google menjadi sesi cookie, lalu redirect ke `next`. |
+| POST | `/auth/signout` | Menghapus sesi Supabase dan cookie tamu, kembali ke `/login`. |
+| POST | `/api/auth/guest` | Menyetel cookie tamu 30 hari lalu redirect ke `/`. |
+| GET | `/api/health` | Status server, versi, mode AI, konfigurasi auth, dan backend penyimpanan. `?deep=1` mem-ping Supabase. |
 | GET | `/api/strava/authorize` | Mengalihkan ke halaman izin Strava. |
 | GET | `/api/strava/callback` | Menukar code, menyimpan token, redirect ke `/?strava=...`. |
 | GET | `/api/strava/status` | Cek apakah token tersedia. |
@@ -197,7 +248,13 @@ Catatan keamanan:
 
 ## Penyimpanan data
 
-Data pengguna (profil, aktivitas, metrik, rencana, chat) berada di `localStorage` dengan key `performancehub.web.v1`. Token Strava disimpan di server: tabel Supabase `app_store` bila `SUPABASE_URL` + `SUPABASE_SECRET_KEY` terisi, atau file `DATA_DIR/store.json` sebagai fallback. Tidak ada penulisan balik ke Strava dan tidak ada tabel lain di Supabase.
+Data pengguna (profil, aktivitas, metrik, rencana, chat) berada di `localStorage`:
+
+- Tamu: `performancehub.web.v1`.
+- Akun Google: `performancehub.web.v1.user.<uuid-supabase>`.
+- Saat akun Google pertama masuk, data tamu dipindahkan otomatis ke key akun tersebut.
+
+Token Strava disimpan di server: tabel Supabase `app_store` bila `SUPABASE_URL` + `SUPABASE_SECRET_KEY` terisi, atau file `DATA_DIR/store.json` sebagai fallback. Tidak ada penulisan balik ke Strava dan tidak ada tabel lain di Supabase. Sesi login Google berada di cookie http-only yang dikelola `@supabase/ssr`, bukan di `localStorage`.
 
 Status backend aktif bisa dilihat di `GET /api/health` → `storage.backend` (`supabase` atau `file`) beserta `storage.lastError` bila Supabase gagal diakses.
 
@@ -209,7 +266,7 @@ npx tsc --noEmit     # typecheck
 npm run build        # build produksi
 ```
 
-Pemeriksaan manual yang sudah dilakukan: onboarding mode lomba dan harian, mode demo, dashboard, jadwal mingguan, ubah sesi per hari, terapkan pola ke minggu berikutnya, perpanjang jadwal, rencana lomba, detail sesi, aktivitas, coach, pengaturan, dan sinkronisasi (mock AI). Login Strava live dan Gemini live belum diuji karena menunggu kredensial.
+Pemeriksaan manual yang sudah dilakukan: halaman login (desktop/mobile, error provider), redirect gate ke `/login`, mode tamu lewat cookie `ph_guest`, signout, onboarding mode lomba dan harian, mode demo, dashboard, jadwal mingguan, ubah sesi per hari, terapkan pola ke minggu berikutnya, perpanjang jadwal, rencana lomba, detail sesi, aktivitas, coach, pengaturan, dan sinkronisasi (mock AI). Login Google end-to-end, login Strava live, dan Gemini live belum diuji karena menunggu kredensial/provider.
 
 ## Catatan akademik
 

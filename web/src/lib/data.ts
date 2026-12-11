@@ -45,6 +45,11 @@ import type {
 
 export const STORAGE_KEY = "performancehub.web.v1";
 
+/** Data tamu memakai key lama; akun Google memakai key terpisah per user id. */
+export function dataStorageKey(userId: string | null): string {
+  return userId ? `${STORAGE_KEY}.user.${userId}` : STORAGE_KEY;
+}
+
 export function emptyData(): AppData {
   return {
     version: 1,
@@ -102,10 +107,10 @@ function normalizePlan(value: unknown): TrainingPlan | null {
   };
 }
 
-export function loadData(): AppData {
+export function loadData(key: string = STORAGE_KEY): AppData {
   if (typeof window === "undefined") return emptyData();
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(key);
     if (!raw) return emptyData();
     const parsed = JSON.parse(raw) as Partial<AppData>;
     return {
@@ -123,18 +128,37 @@ export function loadData(): AppData {
   }
 }
 
-export function saveData(data: AppData): void {
+export function saveData(data: AppData, key: string = STORAGE_KEY): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    window.localStorage.setItem(key, JSON.stringify(data));
   } catch {
     // Quota or private-mode failures should not crash the UI.
   }
 }
 
-export function clearStoredData(): void {
+export function clearStoredData(key: string = STORAGE_KEY): void {
   if (typeof window === "undefined") return;
-  window.localStorage.removeItem(STORAGE_KEY);
+  window.localStorage.removeItem(key);
+}
+
+/**
+ * Muat data milik viewer. Saat pengguna pertama kali masuk dengan Google,
+ * data tamu yang sudah ada dipindahkan ke ruang akun tersebut agar tidak
+ * hilang. Data tamu tidak dipakai lagi setelah dipindahkan.
+ */
+export function loadViewerData(userId: string | null): AppData {
+  const key = dataStorageKey(userId);
+  const scoped = loadData(key);
+  if (!userId || scoped.profile) return scoped;
+
+  const guest = loadData(STORAGE_KEY);
+  if (guest.profile) {
+    saveData(guest, key);
+    clearStoredData(STORAGE_KEY);
+    return guest;
+  }
+  return scoped;
 }
 
 export function mapStravaActivity(json: Record<string, unknown>): Activity {

@@ -12,7 +12,9 @@ import {
   FlaskConical,
   HeartPulse,
   Link2,
+  LogIn,
   LogOut,
+  Mail,
   RefreshCw,
   Save,
   ShieldCheck,
@@ -34,6 +36,7 @@ import {
   Spinner,
 } from "./ui";
 import { aiModelLabel } from "@/lib/ai-models";
+import type { Viewer } from "@/lib/auth";
 import { GOALS, GOAL_ORDER, MODE_META, sexLabel } from "@/lib/domain";
 import { addDays, daysBetween, formatDateLong, isoDate, weekdayShort } from "@/lib/format";
 import type { AthleteProfile, GoalDistance, PlanMode, Sex } from "@/lib/types";
@@ -82,8 +85,18 @@ export type SettingsViewHandle = {
   discard: () => void;
 };
 
+function accountInitials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
 type SettingsViewProps = {
   profile: AthleteProfile;
+  viewer: Viewer;
   connected: boolean;
   health: boolean | null;
   syncing: boolean;
@@ -103,6 +116,7 @@ export const SettingsView = forwardRef<SettingsViewHandle, SettingsViewProps>(
 function SettingsViewInner(
   {
     profile,
+    viewer,
     connected,
     health,
     syncing,
@@ -567,6 +581,74 @@ function SettingsViewInner(
           <p className="text-[11px] leading-relaxed text-muted">
             Token Strava disimpan di server. Riwayat aktivitas dan catatan sesi
             disimpan di browser ini. Tidak ada penulisan balik ke Strava.
+          </p>
+        </Card>
+      </section>
+
+      <section>
+        <SectionHeader
+          title="Akun"
+          trailing={
+            <Pill
+              label={viewer.userId ? "Google" : "Tamu"}
+              tone={viewer.userId ? "ok" : "warn"}
+            />
+          }
+        />
+        <Card className="space-y-4 p-4">
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-line bg-surface-high text-sm font-bold text-volt">
+              {accountInitials(viewer.name ?? profile.name) || "PH"}
+            </span>
+            <div className="min-w-0 flex-1 leading-tight">
+              <p className="truncate text-sm font-semibold text-text">
+                {viewer.name ?? profile.name}
+              </p>
+              <p className="mt-1 flex items-center gap-1.5 truncate text-[11px] text-muted">
+                <Mail className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  {viewer.email ?? "Belum masuk dengan Google"}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          {viewer.userId ? (
+            <>
+              <p className="text-xs leading-relaxed text-muted">
+                Data latihan akun ini disimpan terpisah di browser. Keluar tidak
+                menghapus profil, rencana, atau riwayat latihanmu.
+              </p>
+              <form action="/auth/signout" method="post">
+                <Button
+                  type="submit"
+                  label="Keluar dari akun"
+                  variant="secondary"
+                  icon={<LogOut className="h-4 w-4" />}
+                  className="h-10"
+                />
+              </form>
+            </>
+          ) : (
+            <>
+              <p className="text-xs leading-relaxed text-muted">
+                Kamu memakai mode tamu. Masuk dengan Google untuk memisahkan
+                data latihan per akun di browser ini. Data tamu yang ada akan
+                dipindahkan ke akun pertama yang kamu pakai.
+              </p>
+              <a
+                href="/login"
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-line bg-surface-high px-4 text-sm font-semibold text-text transition hover:border-muted/60 hover:bg-surface-plus"
+              >
+                <LogIn className="h-4 w-4" />
+                Masuk dengan Google
+              </a>
+            </>
+          )}
+
+          <p className="text-[11px] leading-relaxed text-muted">
+            Profil, aktivitas, rencana, dan chat tetap disimpan di localStorage
+            browser. Hanya token Strava yang disimpan di server.
           </p>
         </Card>
       </section>

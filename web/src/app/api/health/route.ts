@@ -1,4 +1,5 @@
 import { serverConfig } from "@/server/config";
+import { isSupabaseAuthConfigured } from "@/lib/supabase/config";
 import { tokenStore } from "@/server/store";
 import { checkSupabaseConnection } from "@/server/supabase";
 
@@ -15,6 +16,7 @@ export async function GET(request: Request) {
     ok: true,
     version: "2.0.0",
     ai: serverConfig.aiMode,
+    auth: { configured: isSupabaseAuthConfigured() },
     storage,
     supabase,
   });

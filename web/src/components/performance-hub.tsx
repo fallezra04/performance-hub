@@ -17,10 +17,12 @@ import { api, ApiError } from "@/lib/api-client";
 import {
   chatContext,
   clearStoredData,
+  dataStorageKey,
   emptyData,
   extendDailyPlan,
   generatePlan,
   loadData,
+  loadViewerData,
   mapStravaActivity,
   mergeActivities,
   newChatMessage,
@@ -28,6 +30,7 @@ import {
   saveData,
   seedDemoData,
 } from "@/lib/data";
+import type { Viewer } from "@/lib/auth";
 import { withTrimp } from "@/lib/engines/load";
 import { editSession } from "@/lib/plan-edit";
 import { effectiveMaxHr, effectiveRestingHr } from "@/lib/profile";
@@ -45,7 +48,8 @@ function errorMessage(error: unknown): string {
   return "Terjadi kesalahan.";
 }
 
-export function PerformanceHub() {
+export function PerformanceHub({ viewer }: { viewer: Viewer }) {
+  const storageKey = dataStorageKey(viewer.userId);
   const [data, setData] = useState<AppData | null>(null);
   const [view, setView] = useState<View>("today");
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -65,13 +69,13 @@ export function PerformanceHub() {
   const oauthHandled = useRef(false);
 
   useEffect(() => {
-    setData(loadData());
-  }, []);
+    setData(loadViewerData(viewer.userId));
+  }, [viewer.userId]);
 
   useEffect(() => {
     dataRef.current = data;
-    if (data) saveData(data);
-  }, [data]);
+    if (data) saveData(data, storageKey);
+  }, [data, storageKey]);
 
   const showToast = useCallback((message: string, tone: Tone = "muted") => {
     setToast({ message, tone });
@@ -151,7 +155,7 @@ export function PerformanceHub() {
       return;
     }
 
-    const current = loadData();
+    const current = loadData(storageKey);
     if (!current.profile) return;
 
     const run = async () => {
@@ -386,7 +390,7 @@ export function PerformanceHub() {
   }
 
   function handleReset() {
-    clearStoredData();
+    clearStoredData(storageKey);
     const fresh = emptyData();
     dataRef.current = fresh;
     setData(fresh);
@@ -485,6 +489,7 @@ export function PerformanceHub() {
         view={view}
         onNavigate={handleNavigate}
         profile={data.profile}
+        viewer={viewer}
         connected={data.connected}
         raceInDays={raceInDays}
         syncing={syncing}
@@ -540,6 +545,7 @@ export function PerformanceHub() {
           <SettingsView
             ref={settingsRef}
             profile={data.profile}
+            viewer={viewer}
             connected={data.connected}
             health={health}
             syncing={syncing}

@@ -2,12 +2,14 @@ import {
   Activity,
   CalendarDays,
   Home,
+  Mail,
   MessageSquare,
   RefreshCw,
   Settings,
   Zap,
 } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
+import type { Viewer } from "@/lib/auth";
 import { GOALS, MODE_META } from "@/lib/domain";
 import type { AthleteProfile } from "@/lib/types";
 import { cn, Spinner } from "./ui";
@@ -84,6 +86,7 @@ export function AppShell({
   view,
   onNavigate,
   profile,
+  viewer,
   connected,
   raceInDays,
   syncing,
@@ -93,6 +96,7 @@ export function AppShell({
   view: View;
   onNavigate: (view: View) => void;
   profile: AthleteProfile;
+  viewer: Viewer;
   connected: boolean;
   raceInDays: number | null;
   syncing: boolean;
@@ -174,6 +178,12 @@ export function AppShell({
                   )}
                 />
                 {connected ? "Strava terhubung" : "Belum terhubung"}
+              </p>
+              <p className="mt-1 flex items-center gap-1 truncate text-[10px] text-muted/80">
+                <Mail className="h-3 w-3 shrink-0" />
+                <span className="truncate">
+                  {viewer.email ?? "Mode tamu · belum masuk"}
+                </span>
               </p>
             </div>
           </div>

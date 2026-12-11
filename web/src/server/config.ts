@@ -35,10 +35,16 @@ export const serverConfig = {
     return Boolean(this.stravaClientId && this.stravaClientSecret);
   },
   get supabaseUrl() {
-    return read("SUPABASE_URL").replace(/\/+$/, "");
+    return read("SUPABASE_URL", read("NEXT_PUBLIC_SUPABASE_URL")).replace(
+      /\/+$/,
+      "",
+    );
   },
   get supabasePublishableKey() {
-    return read("SUPABASE_PUBLISHABLE_KEY");
+    return read(
+      "SUPABASE_PUBLISHABLE_KEY",
+      read("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"),
+    );
   },
   /** Hanya untuk server. Jangan pernah diekspos sebagai NEXT_PUBLIC_*. */
   get supabaseSecretKey() {
