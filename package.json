@@ -1,0 +1,16 @@
+{
+  "name": "performance-hub",
+  "version": "2.0.0",
+  "private": true,
+  "workspaces": [
+    "web"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w web",
+    "build": "npm run build -w web",
+    "start": "npm run start -w web"
+  },
+  "engines": {
+    "node": ">=20.9"
+  }
+}

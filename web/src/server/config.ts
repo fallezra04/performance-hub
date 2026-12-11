@@ -1,0 +1,57 @@
+import path from "node:path";
+
+function read(name: string, fallback = ""): string {
+  const raw = process.env[name];
+  return raw === undefined || raw.trim() === "" ? fallback : raw.trim();
+}
+
+export const serverConfig = {
+  get stravaClientId() {
+    return read("STRAVA_CLIENT_ID");
+  },
+  get stravaClientSecret() {
+    return read("STRAVA_CLIENT_SECRET");
+  },
+  get geminiApiKey() {
+    return read("GEMINI_API_KEY");
+  },
+  get geminiModel() {
+    return read("GEMINI_MODEL", "gemini-3.5-flash-lite");
+  },
+  get mockAi() {
+    return read("MOCK_AI", "0") === "1";
+  },
+  get dataDir() {
+    const value = read("DATA_DIR", "./.data");
+    return path.isAbsolute(value)
+      ? value
+      : path.resolve(/* turbopackIgnore: true */ process.cwd(), value);
+  },
+  get aiMode(): "mock" | "configured" | "disabled" {
+    if (this.mockAi) return "mock";
+    return this.geminiApiKey ? "configured" : "disabled";
+  },
+  get hasStrava() {
+    return Boolean(this.stravaClientId && this.stravaClientSecret);
+  },
+};
+
+export function baseUrlFrom(request: Request): string {
+  const configured = read("PUBLIC_BASE_URL").replace(/\/+$/, "");
+  if (configured) return configured;
+  const url = new URL(request.url);
+  return `${url.protocol}//${url.host}`;
+}
+
+export function requireStravaConfig() {
+  const missing: string[] = [];
+  if (!serverConfig.stravaClientId) missing.push("STRAVA_CLIENT_ID");
+  if (!serverConfig.stravaClientSecret) missing.push("STRAVA_CLIENT_SECRET");
+  if (missing.length > 0) {
+    throw new Error(`Konfigurasi Strava belum lengkap: ${missing.join(", ")}`);
+  }
+  return {
+    clientId: serverConfig.stravaClientId,
+    clientSecret: serverConfig.stravaClientSecret,
+  };
+}
