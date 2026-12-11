@@ -16,7 +16,7 @@ Aplikasi ini adalah versi web dari proyek skripsi Teknik Informatika. Fokusnya t
 - **Pengaturan dengan simpan/batal** — perubahan profil dan model AI di tab Pengaturan ditahan sebagai draft. Bilah **Simpan perubahan / Batalkan** muncul selama ada perubahan, dan perpindahan tab memunculkan dialog simpan, buang, atau tetap di halaman.
 - **AI sebagai enricher** — `/api/ai/plan` menerima draft rule-based mode lomba; hasil AI hanya dipakai bila lolos validator. Timeout, kuota habis, atau JSON rusak → draft dipakai. Jadwal harian selalu dibuat mesin aturan agar pola mingguan konsisten.
 - **Mode demo** — 12 minggu data lari sintetis untuk demonstrasi tanpa kredensial Strava.
-- **Tanpa akun & tanpa database** — profil, aktivitas, metrik, rencana, dan chat disimpan di `localStorage` browser.
+- **Tanpa akun** — profil, aktivitas, metrik, rencana, dan chat disimpan di `localStorage` browser. Token Strava disimpan di server pada tabel Supabase `app_store` (fallback file lokal bila Supabase belum siap).
 
 ## Arsitektur
 
@@ -30,14 +30,15 @@ Browser
 │  └─ fetch ke /api/*
 └─ Next.js route handlers
    ├─ /api/strava/*   → Strava API v3
-   └─ /api/ai/*       → Gemini API
+   ├─ /api/ai/*       → Gemini API
+   └─ /api/*          → Supabase (tabel app_store)
 ```
 
 Keputusan penting:
 
-- **Rahasia tidak pernah sampai ke browser.** `STRAVA_CLIENT_SECRET` dan `GEMINI_API_KEY` hanya dibaca di route handler server.
+- **Rahasia tidak pernah sampai ke browser.** `STRAVA_CLIENT_SECRET`, `GEMINI_API_KEY`, dan `SUPABASE_SECRET_KEY` hanya dibaca di route handler server. `SUPABASE_PUBLISHABLE_KEY` aman untuk klien tetapi belum dipakai.
 - **Aturan di kode, bukan di prompt.** Prompt bisa gagal dipatuhi; validator tidak.
-- **Data latihan milik pengguna browser.** Tidak ada sinkronisasi antar perangkat; menghapus data browser berarti menghapus profil dan rencana.
+- **Data latihan milik pengguna browser.** Tidak ada sinkronisasi antar perangkat; menghapus data browser berarti menghapus profil dan rencana. Hanya token OAuth Strava yang hidup di Supabase agar callback OAuth tetap bekerja setelah restart server.
 - **Callback OAuth kembali ke halaman utama** (`/?strava=ok&key=...`), bukan deep link aplikasi Android.
 
 ## Struktur folder
@@ -45,6 +46,8 @@ Keputusan penting:
 ```
 .
 ├─ package.json              # skrip root (delegasi ke workspace web)
+├─ supabase/
+│  └─ migrations/            # SQL tabel app_store (jalankan via SQL Editor)
 └─ web/
    ├─ src/app/               # layout, halaman utama, globals.css, route handler
    │  └─ api/
@@ -58,7 +61,7 @@ Keputusan penting:
    │  ├─ plan-edit.ts        # ubah sesi harian, terapkan pola, peringatan jadwal
    │  ├─ api-client.ts       # pemanggilan API dari browser
    │  └─ types.ts
-   ├─ src/server/            # config, store token, Strava, AI, prompt, validasi
+   ├─ src/server/            # config, supabase, store token, Strava, AI, prompt, validasi
    ├─ .env.example
    └─ next.config.ts
 ```
@@ -69,6 +72,7 @@ Keputusan penting:
 - npm 10+.
 - Akun Strava + API application (client id/secret) untuk mode live.
 - Gemini API key (opsional; tanpa key, AI nonaktif dan rencana tetap dibuat oleh rule engine).
+- Project Supabase (opsional; tanpa itu token OAuth disimpan di file lokal).
 
 ## Menjalankan
 
@@ -133,7 +137,11 @@ Model yang sudah tidak tersedia untuk pengguna baru (mis. `gemini-2.5-flash`) ak
 | `GEMINI_MODEL` | opsional | Model default di server bila request tidak mengirim `model`. Default `gemini-3.5-flash-lite`. |
 | `MOCK_AI` | opsional | `1` untuk balasan AI deterministik saat demo. |
 | `ALLOWED_DEV_ORIGINS` | opsional | Origin tambahan untuk `next dev` (hostname saja, dipisah koma). IP LAN terdeteksi otomatis. |
-| `DATA_DIR` | opsional | Lokasi penyimpanan token OAuth di server. Default `./.data`. |
+| `DATA_DIR` | opsional | Lokasi penyimpanan token OAuth cadangan bila Supabase tidak tersedia. Default `./.data`. |
+| `SUPABASE_URL` | opsional | URL project, mis. `https://<ref>.supabase.co`. Tanpa ini penyimpanan memakai file lokal. |
+| `SUPABASE_PUBLISHABLE_KEY` | opsional | Key publik (`sb_publishable_...`). Aman di klien, belum dipakai server. |
+| `SUPABASE_SECRET_KEY` | opsional | Key rahasia (`sb_secret_...`) untuk menulis ke tabel `app_store`. Hanya server. |
+| `SUPABASE_JWKS_URL` | opsional | JWKS Auth, disiapkan untuk verifikasi JWT bila login Supabase ditambahkan. |
 
 ### Strava OAuth
 
@@ -141,11 +149,44 @@ Model yang sudah tidak tersedia untuk pengguna baru (mis. `gemini-2.5-flash`) ak
 2. Set **Authorization Callback Domain** ke host aplikasi. Strava menolak `localhost`, jadi untuk pengujian gunakan tunnel HTTPS (mis. `cloudflared tunnel --url http://localhost:3000`) dan set `PUBLIC_BASE_URL` ke URL tunnel.
 3. Setelah izin diberikan, browser kembali ke halaman utama, aplikasi menandai Strava terhubung, lalu menyinkronkan aktivitas.
 
+### Supabase
+
+Token Strava disimpan di tabel `app_store` (PostgreSQL/JSONB) memakai secret key di server. Tanpa konfigurasi Supabase, aplikasi otomatis memakai `web/.data/store.json`.
+
+Langkah aktivasi:
+
+1. Isi `web/.env`:
+
+   ```dotenv
+   SUPABASE_URL=https://<project-ref>.supabase.co
+   SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+   SUPABASE_SECRET_KEY=sb_secret_...
+   SUPABASE_JWKS_URL=https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json
+   ```
+
+2. Buka **SQL Editor** di dashboard Supabase, tempel isi `supabase/migrations/20261211000000_app_store.sql`, lalu **Run**.
+
+3. Restart `npm run dev` (variabel `.env` dibaca saat server start), lalu cek:
+
+   ```powershell
+   Invoke-RestMethod "http://localhost:3000/api/health?deep=1"
+   ```
+
+   `storage.backend` harus `supabase` dan `supabase.reachable` bernilai `true`.
+
+Catatan keamanan:
+
+- `SUPABASE_SECRET_KEY` melewati RLS. Hanya boleh ada di `.env` server, jangan diberi prefix `NEXT_PUBLIC_`, dan jangan di-commit.
+- Tabel `app_store` mengaktifkan RLS tanpa policy, sehingga publishable/anon key tidak bisa membaca token. Hanya secret key (route handler) yang punya akses.
+- Bila SQL belum dijalankan, server mencatat peringatan `PGRST205` lalu memakai file lokal agar aplikasi tetap bisa dipakai.
+- `SUPABASE_JWKS_URL` baru disiapkan untuk verifikasi JWT; login Supabase Auth belum diaktifkan.
+
+
 ## API
 
 | Method | Path | Fungsi |
 | --- | --- | --- |
-| GET | `/api/health` | Status server, versi, dan mode AI. |
+| GET | `/api/health` | Status server, versi, mode AI, dan backend penyimpanan. `?deep=1` mem-ping Supabase. |
 | GET | `/api/strava/authorize` | Mengalihkan ke halaman izin Strava. |
 | GET | `/api/strava/callback` | Menukar code, menyimpan token, redirect ke `/?strava=...`. |
 | GET | `/api/strava/status` | Cek apakah token tersedia. |
@@ -156,7 +197,9 @@ Model yang sudah tidak tersedia untuk pengguna baru (mis. `gemini-2.5-flash`) ak
 
 ## Penyimpanan data
 
-Semua data pengguna berada di `localStorage` dengan key `performancehub.web.v1`. Token Strava disimpan di server (`DATA_DIR`). Tidak ada penulisan balik ke Strava dan tidak ada database eksternal.
+Data pengguna (profil, aktivitas, metrik, rencana, chat) berada di `localStorage` dengan key `performancehub.web.v1`. Token Strava disimpan di server: tabel Supabase `app_store` bila `SUPABASE_URL` + `SUPABASE_SECRET_KEY` terisi, atau file `DATA_DIR/store.json` sebagai fallback. Tidak ada penulisan balik ke Strava dan tidak ada tabel lain di Supabase.
+
+Status backend aktif bisa dilihat di `GET /api/health` → `storage.backend` (`supabase` atau `file`) beserta `storage.lastError` bila Supabase gagal diakses.
 
 ## Pengujian
 

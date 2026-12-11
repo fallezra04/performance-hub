@@ -34,6 +34,23 @@ export const serverConfig = {
   get hasStrava() {
     return Boolean(this.stravaClientId && this.stravaClientSecret);
   },
+  get supabaseUrl() {
+    return read("SUPABASE_URL").replace(/\/+$/, "");
+  },
+  get supabasePublishableKey() {
+    return read("SUPABASE_PUBLISHABLE_KEY");
+  },
+  /** Hanya untuk server. Jangan pernah diekspos sebagai NEXT_PUBLIC_*. */
+  get supabaseSecretKey() {
+    return read("SUPABASE_SECRET_KEY");
+  },
+  /** Reserved untuk verifikasi JWT Supabase Auth (belum dipakai). */
+  get supabaseJwksUrl() {
+    return read("SUPABASE_JWKS_URL");
+  },
+  get hasSupabase() {
+    return Boolean(this.supabaseUrl && this.supabaseSecretKey);
+  },
 };
 
 export function baseUrlFrom(request: Request): string {
