@@ -13,7 +13,7 @@ let browserClient: BrowserClient | null = null;
 
 /**
  * Klien Supabase untuk komponen browser. Sesi disimpan di cookie oleh
- * @supabase/ssr agar callback OAuth bisa ditukar di route handler server.
+ * @supabase/ssr agar bisa diverifikasi server dan dipakai di perangkat lain.
  */
 export function createClient(): BrowserClient {
   if (!isSupabaseAuthConfigured()) {

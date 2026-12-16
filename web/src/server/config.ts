@@ -57,6 +57,18 @@ export const serverConfig = {
   get hasSupabase() {
     return Boolean(this.supabaseUrl && this.supabaseSecretKey);
   },
+  /**
+   * Pendaftaran email/password langsung aktif tanpa email konfirmasi.
+   * Hanya dipakai bila secret key tersedia di server. Untuk produksi,
+   * biarkan "0" agar Supabase mengirim email konfirmasi standar.
+   */
+  get authAutoConfirm() {
+    const raw = read("AUTH_AUTO_CONFIRM", "0").toLowerCase();
+    return (
+      (raw === "1" || raw === "true") &&
+      Boolean(this.supabaseUrl && this.supabaseSecretKey)
+    );
+  },
 };
 
 export function baseUrlFrom(request: Request): string {

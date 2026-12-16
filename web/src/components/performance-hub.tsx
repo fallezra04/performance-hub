@@ -17,19 +17,31 @@ import { api, ApiError } from "@/lib/api-client";
 import {
   chatContext,
   clearStoredData,
+  clearSyncMeta,
   dataStorageKey,
   emptyData,
   extendDailyPlan,
   generatePlan,
   loadData,
+  loadSyncMeta,
   loadViewerData,
   mapStravaActivity,
+  markSynced,
+  markSyncPending,
   mergeActivities,
   newChatMessage,
   recomputeMetrics,
   saveData,
   seedDemoData,
 } from "@/lib/data";
+import {
+  cloudAvailable,
+  deleteCloudData,
+  fetchCloudData,
+  friendlyCloudError,
+  saveCloudData,
+  type CloudState,
+} from "@/lib/cloud";
 import type { Viewer } from "@/lib/auth";
 import { withTrimp } from "@/lib/engines/load";
 import { editSession } from "@/lib/plan-edit";
@@ -50,6 +62,7 @@ function errorMessage(error: unknown): string {
 
 export function PerformanceHub({ viewer }: { viewer: Viewer }) {
   const storageKey = dataStorageKey(viewer.userId);
+  const cloudEnabled = viewer.userId != null && cloudAvailable();
   const [data, setData] = useState<AppData | null>(null);
   const [view, setView] = useState<View>("today");
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -62,26 +75,249 @@ export function PerformanceHub({ viewer }: { viewer: Viewer }) {
   const [health, setHealth] = useState<boolean | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: Tone } | null>(null);
   const [pendingView, setPendingView] = useState<View | null>(null);
+  const [cloudState, setCloudState] = useState<CloudState>(
+    cloudEnabled ? "loading" : "local",
+  );
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [lastCloudSync, setLastCloudSync] = useState<number | null>(null);
 
   const dataRef = useRef<AppData | null>(null);
   const settingsRef = useRef<SettingsViewHandle>(null);
   const toastTimer = useRef<number | null>(null);
   const oauthHandled = useRef(false);
+  const firstSnapshot = useRef(true);
+  const adoptRemote = useRef(false);
+  const suppressNextSave = useRef(false);
+  const initialLocal = useRef<AppData | null>(null);
+  const cloudTimer = useRef<number | null>(null);
+  const cloudChain = useRef<Promise<void>>(Promise.resolve());
+
+  /** Jalankan operasi cloud berurutan agar tulisan tidak saling menimpa. */
+  const queueCloud = useCallback(
+    (task: () => Promise<void>): Promise<void> => {
+      cloudChain.current = cloudChain.current.then(task, task);
+      return cloudChain.current;
+    },
+    [],
+  );
+
+  /**
+   * Unggah snapshot terbaru ke cloud. Dipakai autosave dan sinkron manual.
+   * Setiap tugas membaca snapshot saat gilirannya tiba, jadi versi lama tidak
+   * pernah menimpa versi baru.
+   */
+  const pushCloud = useCallback(
+    async (userId: string | null): Promise<boolean> => {
+      if (!userId) return false;
+      let ok = false;
+      await queueCloud(async () => {
+        const snapshot = dataRef.current;
+        if (!snapshot) return;
+
+        setCloudState("saving");
+        try {
+          await saveCloudData(userId, snapshot);
+          setCloudError(null);
+          setLastCloudSync(Date.now());
+          // Bila ada perubahan yang lebih baru, biarkan status tetap menunggu
+          // sampai perubahan itu ikut terunggah.
+          if (dataRef.current === snapshot) {
+            markSynced(storageKey);
+            setCloudState("saved");
+          }
+          ok = true;
+        } catch (error) {
+          setCloudState("error");
+          setCloudError(friendlyCloudError(error));
+        }
+      });
+      return ok;
+    },
+    [queueCloud, storageKey],
+  );
 
   useEffect(() => {
-    setData(loadViewerData(viewer.userId));
-  }, [viewer.userId]);
+    const local = loadViewerData(viewer.userId);
+    dataRef.current = local;
+    initialLocal.current = local;
+    firstSnapshot.current = true;
+    adoptRemote.current = false;
+    suppressNextSave.current = false;
+    setData(local);
+    setCloudState(cloudEnabled ? "loading" : "local");
+    setCloudError(null);
+    setLastCloudSync(loadSyncMeta(storageKey).syncedAt);
+
+    return () => {
+      if (cloudTimer.current) window.clearTimeout(cloudTimer.current);
+      cloudTimer.current = null;
+    };
+  }, [viewer.userId, cloudEnabled]);
 
   useEffect(() => {
     dataRef.current = data;
-    if (data) saveData(data, storageKey);
-  }, [data, storageKey]);
+    if (!data) return;
+    saveData(data, storageKey);
+
+    const first = firstSnapshot.current;
+    firstSnapshot.current = false;
+    if (first) return;
+
+    if (adoptRemote.current) {
+      adoptRemote.current = false;
+      return;
+    }
+    if (suppressNextSave.current) {
+      suppressNextSave.current = false;
+      return;
+    }
+    if (!cloudEnabled) return;
+
+    markSyncPending(storageKey);
+    setCloudState("saving");
+    setCloudError(null);
+    if (cloudTimer.current) window.clearTimeout(cloudTimer.current);
+    const userId = viewer.userId;
+    cloudTimer.current = window.setTimeout(() => {
+      cloudTimer.current = null;
+      void pushCloud(userId);
+    }, 800);
+  }, [data, storageKey, cloudEnabled, viewer.userId, pushCloud]);
+
+  // Muat data cloud sekali per akun. Bila cloud kosong atau perangkat ini
+  // punya perubahan yang belum terunggah, data lokal yang dipakai.
+  useEffect(() => {
+    if (!viewer.userId || !cloudEnabled) return;
+    const userId = viewer.userId;
+    let cancelled = false;
+
+    void (async () => {
+      setCloudState("loading");
+      setCloudError(null);
+      try {
+        const remote = await fetchCloudData(userId);
+        if (cancelled) return;
+
+        const meta = loadSyncMeta(storageKey);
+        const local = dataRef.current;
+        const changedDuringLoad =
+          local != null &&
+          initialLocal.current != null &&
+          local !== initialLocal.current;
+
+        if ((meta.pending || changedDuringLoad) && local?.profile) {
+          await pushCloud(userId);
+          return;
+        }
+
+        if (remote) {
+          adoptRemote.current = true;
+          initialLocal.current = remote.data;
+          setData(remote.data);
+          saveData(remote.data, storageKey);
+          markSynced(storageKey);
+          setCloudState("saved");
+          setCloudError(null);
+          setLastCloudSync(Date.now());
+          return;
+        }
+
+        if (local?.profile) {
+          await pushCloud(userId);
+          return;
+        }
+
+        setCloudState("saved");
+      } catch (error) {
+        if (cancelled) return;
+        setCloudState("error");
+        setCloudError(friendlyCloudError(error));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [viewer.userId, cloudEnabled, storageKey, pushCloud]);
+
+  // Coba unggah lagi otomatis ketika koneksi kembali.
+  useEffect(() => {
+    if (!cloudEnabled || !viewer.userId) return;
+    const userId = viewer.userId;
+    const onOnline = () => {
+      if (!dataRef.current?.profile) return;
+      if (!loadSyncMeta(storageKey).pending) return;
+      void pushCloud(userId);
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [cloudEnabled, viewer.userId, storageKey, pushCloud]);
 
   const showToast = useCallback((message: string, tone: Tone = "muted") => {
     setToast({ message, tone });
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 4500);
   }, []);
+
+  /**
+   * Sinkronkan sekarang: unggah perubahan lokal yang tertunda, atau muat
+   * data terbaru dari cloud bila perangkat ini sudah bersih.
+   */
+  const syncCloudNow = useCallback(async () => {
+    if (!cloudEnabled || !viewer.userId) {
+      showToast("Masuk atau daftar akun untuk memakai sinkronisasi cloud.", "warn");
+      return;
+    }
+    const userId = viewer.userId;
+    const meta = loadSyncMeta(storageKey);
+    setCloudState("loading");
+    setCloudError(null);
+
+    try {
+      if (meta.pending && dataRef.current?.profile) {
+        const ok = await pushCloud(userId);
+        showToast(
+          ok
+            ? "Data lokal diunggah ke cloud."
+            : "Gagal mengunggah ke cloud. Data tetap aman di perangkat ini.",
+          ok ? "ok" : "danger",
+        );
+        return;
+      }
+
+      const remote = await fetchCloudData(userId);
+      if (remote) {
+        adoptRemote.current = true;
+        initialLocal.current = remote.data;
+        setData(remote.data);
+        saveData(remote.data, storageKey);
+        markSynced(storageKey);
+        setCloudState("saved");
+        setLastCloudSync(Date.now());
+        showToast("Data terbaru dimuat dari cloud.", "ok");
+        return;
+      }
+
+      if (dataRef.current?.profile) {
+        const ok = await pushCloud(userId);
+        showToast(
+          ok
+            ? "Data lokal diunggah ke cloud."
+            : "Gagal mengunggah ke cloud. Data tetap aman di perangkat ini.",
+          ok ? "ok" : "danger",
+        );
+        return;
+      }
+
+      setCloudState("saved");
+      showToast("Cloud masih kosong.", "muted");
+    } catch (error) {
+      const message = friendlyCloudError(error);
+      setCloudState("error");
+      setCloudError(message);
+      showToast(message, "danger");
+    }
+  }, [cloudEnabled, viewer.userId, storageKey, pushCloud, showToast]);
 
   useEffect(() => {
     return () => {
@@ -391,12 +627,41 @@ export function PerformanceHub({ viewer }: { viewer: Viewer }) {
 
   function handleReset() {
     clearStoredData(storageKey);
+    clearSyncMeta(storageKey);
+    suppressNextSave.current = true;
+    firstSnapshot.current = false;
     const fresh = emptyData();
     dataRef.current = fresh;
     setData(fresh);
     setView("today");
     setSessionId(null);
-    showToast("Semua data lokal dihapus.", "muted");
+
+    if (!cloudEnabled || !viewer.userId) {
+      showToast("Semua data lokal dihapus.", "muted");
+      return;
+    }
+
+    if (cloudTimer.current) {
+      window.clearTimeout(cloudTimer.current);
+      cloudTimer.current = null;
+    }
+
+    const userId = viewer.userId;
+    void queueCloud(async () => {
+      try {
+        await deleteCloudData(userId);
+        markSynced(storageKey);
+        setCloudState("saved");
+        setCloudError(null);
+        setLastCloudSync(Date.now());
+        showToast("Semua data lokal dan cloud dihapus.", "muted");
+      } catch (error) {
+        const message = friendlyCloudError(error);
+        setCloudState("error");
+        setCloudError(message);
+        showToast(`Data lokal dihapus, cloud gagal: ${message}`, "danger");
+      }
+    });
   }
 
   function goTo(next: View) {
@@ -493,6 +758,7 @@ export function PerformanceHub({ viewer }: { viewer: Viewer }) {
         connected={data.connected}
         raceInDays={raceInDays}
         syncing={syncing}
+        cloudState={cloudState}
         onSync={() => void syncActivities()}
       >
         {session ? (
@@ -550,6 +816,11 @@ export function PerformanceHub({ viewer }: { viewer: Viewer }) {
             health={health}
             syncing={syncing}
             model={aiModel}
+            cloudEnabled={cloudEnabled}
+            cloudState={cloudState}
+            cloudError={cloudError}
+            lastCloudSync={lastCloudSync}
+            onCloudSync={() => void syncCloudNow()}
             onSync={() => void syncActivities()}
             onSave={handleSaveProfile}
             onReconnect={() => {

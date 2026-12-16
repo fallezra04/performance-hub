@@ -45,7 +45,7 @@ import type {
 
 export const STORAGE_KEY = "performancehub.web.v1";
 
-/** Data tamu memakai key lama; akun Google memakai key terpisah per user id. */
+/** Data tamu memakai key lama; akun memakai key terpisah per user id. */
 export function dataStorageKey(userId: string | null): string {
   return userId ? `${STORAGE_KEY}.user.${userId}` : STORAGE_KEY;
 }
@@ -107,22 +107,32 @@ function normalizePlan(value: unknown): TrainingPlan | null {
   };
 }
 
+export function normalizeAppData(value: unknown): AppData {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return emptyData();
+  }
+  const parsed = value as Partial<AppData>;
+  return {
+    version: 1,
+    profile: normalizeProfile(parsed.profile),
+    connected: parsed.connected === true,
+    activities: Array.isArray(parsed.activities) ? parsed.activities : [],
+    metrics: Array.isArray(parsed.metrics) ? parsed.metrics : [],
+    plan: normalizePlan(parsed.plan),
+    chat: Array.isArray(parsed.chat) ? parsed.chat : [],
+    kv:
+      parsed.kv && typeof parsed.kv === "object" && !Array.isArray(parsed.kv)
+        ? parsed.kv
+        : {},
+  };
+}
+
 export function loadData(key: string = STORAGE_KEY): AppData {
   if (typeof window === "undefined") return emptyData();
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return emptyData();
-    const parsed = JSON.parse(raw) as Partial<AppData>;
-    return {
-      version: 1,
-      profile: normalizeProfile(parsed.profile),
-      connected: parsed.connected === true,
-      activities: Array.isArray(parsed.activities) ? parsed.activities : [],
-      metrics: Array.isArray(parsed.metrics) ? parsed.metrics : [],
-      plan: normalizePlan(parsed.plan),
-      chat: Array.isArray(parsed.chat) ? parsed.chat : [],
-      kv: parsed.kv && typeof parsed.kv === "object" ? parsed.kv : {},
-    };
+    return normalizeAppData(JSON.parse(raw));
   } catch {
     return emptyData();
   }
@@ -142,8 +152,82 @@ export function clearStoredData(key: string = STORAGE_KEY): void {
   window.localStorage.removeItem(key);
 }
 
+/* ------------------------------------------------------------------ */
+/* Metadata sinkronisasi cloud                                         */
+/* ------------------------------------------------------------------ */
+
+export interface SyncMeta {
+  /** Ada perubahan lokal yang belum dikonfirmasi cloud. */
+  pending: boolean;
+  /** Kapan data lokal terakhir berubah (epoch ms). */
+  localUpdatedAt: number;
+  /** Kapan cloud terakhir menerima data (epoch ms); null bila belum pernah. */
+  syncedAt: number | null;
+}
+
+const EMPTY_SYNC_META: SyncMeta = {
+  pending: false,
+  localUpdatedAt: 0,
+  syncedAt: null,
+};
+
+export function syncMetaKey(storageKey: string): string {
+  return `${storageKey}.meta`;
+}
+
+export function loadSyncMeta(storageKey: string): SyncMeta {
+  if (typeof window === "undefined") return { ...EMPTY_SYNC_META };
+  try {
+    const raw = window.localStorage.getItem(syncMetaKey(storageKey));
+    if (!raw) return { ...EMPTY_SYNC_META };
+    const parsed = JSON.parse(raw) as Partial<SyncMeta>;
+    return {
+      pending: parsed.pending === true,
+      localUpdatedAt:
+        typeof parsed.localUpdatedAt === "number" ? parsed.localUpdatedAt : 0,
+      syncedAt: typeof parsed.syncedAt === "number" ? parsed.syncedAt : null,
+    };
+  } catch {
+    return { ...EMPTY_SYNC_META };
+  }
+}
+
+export function saveSyncMeta(storageKey: string, meta: SyncMeta): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(syncMetaKey(storageKey), JSON.stringify(meta));
+  } catch {
+    // Abaikan kegagalan kuota; data utama tetap tersimpan.
+  }
+}
+
+/** Tandai ada perubahan lokal yang harus diunggah ke cloud. */
+export function markSyncPending(storageKey: string): void {
+  const meta = loadSyncMeta(storageKey);
+  saveSyncMeta(storageKey, {
+    ...meta,
+    pending: true,
+    localUpdatedAt: Date.now(),
+  });
+}
+
+/** Tandai cloud sudah menerima data terbaru. */
+export function markSynced(storageKey: string): void {
+  const meta = loadSyncMeta(storageKey);
+  saveSyncMeta(storageKey, {
+    ...meta,
+    pending: false,
+    syncedAt: Date.now(),
+  });
+}
+
+export function clearSyncMeta(storageKey: string): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(syncMetaKey(storageKey));
+}
+
 /**
- * Muat data milik viewer. Saat pengguna pertama kali masuk dengan Google,
+ * Muat data milik viewer. Saat pengguna pertama kali masuk dengan akun,
  * data tamu yang sudah ada dipindahkan ke ruang akun tersebut agar tidak
  * hilang. Data tamu tidak dipakai lagi setelah dipindahkan.
  */

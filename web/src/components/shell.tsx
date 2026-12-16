@@ -1,6 +1,8 @@
 import {
   Activity,
   CalendarDays,
+  Cloud,
+  CloudOff,
   Home,
   Mail,
   MessageSquare,
@@ -10,9 +12,25 @@ import {
 } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import type { Viewer } from "@/lib/auth";
+import type { CloudState } from "@/lib/cloud";
 import { GOALS, MODE_META } from "@/lib/domain";
 import type { AthleteProfile } from "@/lib/types";
 import { cn, Spinner } from "./ui";
+
+function cloudLabel(state: CloudState): string {
+  switch (state) {
+    case "loading":
+      return "Memuat data cloud…";
+    case "saving":
+      return "Menyimpan ke cloud…";
+    case "saved":
+      return "Tersimpan di cloud";
+    case "error":
+      return "Cloud gagal disinkronkan";
+    default:
+      return "Hanya di perangkat ini";
+  }
+}
 
 export type View = "today" | "plan" | "activities" | "coach" | "settings";
 
@@ -90,6 +108,7 @@ export function AppShell({
   connected,
   raceInDays,
   syncing,
+  cloudState,
   onSync,
   children,
 }: {
@@ -100,6 +119,7 @@ export function AppShell({
   connected: boolean;
   raceInDays: number | null;
   syncing: boolean;
+  cloudState: CloudState;
   onSync: () => void;
   children: ReactNode;
 }) {
@@ -184,6 +204,21 @@ export function AppShell({
                 <span className="truncate">
                   {viewer.email ?? "Mode tamu · belum masuk"}
                 </span>
+              </p>
+              <p className="mt-0.5 flex items-center gap-1 truncate text-[10px] text-muted/80">
+                {cloudState === "loading" || cloudState === "saving" ? (
+                  <Spinner className="h-3 w-3 shrink-0" />
+                ) : cloudState === "saved" ? (
+                  <Cloud className="h-3 w-3 shrink-0 text-ok" />
+                ) : (
+                  <CloudOff
+                    className={cn(
+                      "h-3 w-3 shrink-0",
+                      cloudState === "error" ? "text-danger" : "text-muted",
+                    )}
+                  />
+                )}
+                <span className="truncate">{cloudLabel(cloudState)}</span>
               </p>
             </div>
           </div>

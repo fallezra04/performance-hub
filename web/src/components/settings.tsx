@@ -8,6 +8,8 @@ import {
   type ForwardedRef,
 } from "react";
 import {
+  Cloud,
+  CloudOff,
   Database,
   FlaskConical,
   HeartPulse,
@@ -37,6 +39,7 @@ import {
 } from "./ui";
 import { aiModelLabel } from "@/lib/ai-models";
 import type { Viewer } from "@/lib/auth";
+import type { CloudState } from "@/lib/cloud";
 import { GOALS, GOAL_ORDER, MODE_META, sexLabel } from "@/lib/domain";
 import { addDays, daysBetween, formatDateLong, isoDate, weekdayShort } from "@/lib/format";
 import type { AthleteProfile, GoalDistance, PlanMode, Sex } from "@/lib/types";
@@ -94,6 +97,14 @@ function accountInitials(name: string): string {
     .join("");
 }
 
+function formatSyncMoment(value: number | null): string {
+  if (!value) return "Belum pernah";
+  return new Date(value).toLocaleString("id-ID", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
 type SettingsViewProps = {
   profile: AthleteProfile;
   viewer: Viewer;
@@ -101,6 +112,11 @@ type SettingsViewProps = {
   health: boolean | null;
   syncing: boolean;
   model: string;
+  cloudEnabled: boolean;
+  cloudState: CloudState;
+  cloudError: string | null;
+  lastCloudSync: number | null;
+  onCloudSync: () => void;
   onSync: () => void;
   onSave: (profile: AthleteProfile, model: string) => void;
   onReconnect: () => void;
@@ -121,6 +137,11 @@ function SettingsViewInner(
     health,
     syncing,
     model,
+    cloudEnabled,
+    cloudState,
+    cloudError,
+    lastCloudSync,
+    onCloudSync,
     onSync,
     onSave,
     onReconnect,
@@ -152,6 +173,26 @@ function SettingsViewInner(
     mode === "race" && raceDate
       ? Math.max(0, Math.floor(daysBetween(new Date(), raceDate) / 7))
       : 0;
+
+  const cloudTitle = !cloudEnabled
+    ? "Mode tamu — data hanya di perangkat ini"
+    : cloudState === "loading"
+      ? "Memuat data dari cloud"
+      : cloudState === "saving"
+        ? "Menyimpan perubahan ke cloud"
+        : cloudState === "error"
+          ? "Sinkronisasi cloud tertunda"
+          : "Data tersinkron di cloud";
+
+  const cloudDetail = !cloudEnabled
+    ? "Masuk atau daftar akun agar profil, rencana, dan riwayat latihan tersimpan di Supabase dan bisa dibuka di perangkat lain."
+    : cloudState === "loading"
+      ? "Mengambil data terbaru untuk akun ini."
+      : cloudState === "saving"
+        ? "Perubahan diunggah ke Supabase; browser tetap menyimpan cache lokal."
+        : cloudState === "error"
+          ? "Data tetap aman di perangkat ini dan akan dicoba lagi pada perubahan berikutnya."
+          : "Data terbaru tersimpan di Supabase dan di-cache di perangkat ini.";
 
   const dirty =
     name !== profile.name ||
@@ -590,7 +631,7 @@ function SettingsViewInner(
           title="Akun"
           trailing={
             <Pill
-              label={viewer.userId ? "Google" : "Tamu"}
+              label={viewer.userId ? "Akun" : "Tamu"}
               tone={viewer.userId ? "ok" : "warn"}
             />
           }
@@ -607,7 +648,7 @@ function SettingsViewInner(
               <p className="mt-1 flex items-center gap-1.5 truncate text-[11px] text-muted">
                 <Mail className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">
-                  {viewer.email ?? "Belum masuk dengan Google"}
+                  {viewer.email ?? "Belum masuk ke akun"}
                 </span>
               </p>
             </div>
@@ -616,8 +657,9 @@ function SettingsViewInner(
           {viewer.userId ? (
             <>
               <p className="text-xs leading-relaxed text-muted">
-                Data latihan akun ini disimpan terpisah di browser. Keluar tidak
-                menghapus profil, rencana, atau riwayat latihanmu.
+                Data latihan akun ini disinkronkan ke Supabase dan di-cache di
+                browser. Keluar tidak menghapus profil, rencana, atau riwayat
+                latihanmu; kamu akan kembali ke halaman login.
               </p>
               <form action="/auth/signout" method="post">
                 <Button
@@ -632,23 +674,131 @@ function SettingsViewInner(
           ) : (
             <>
               <p className="text-xs leading-relaxed text-muted">
-                Kamu memakai mode tamu. Masuk dengan Google untuk memisahkan
-                data latihan per akun di browser ini. Data tamu yang ada akan
-                dipindahkan ke akun pertama yang kamu pakai.
+                Kamu memakai mode tamu. Masuk atau daftar akun untuk menyimpan
+                data di cloud dan membukanya di perangkat lain. Data tamu yang
+                ada akan dipindahkan ke akun pertama yang kamu pakai.
               </p>
+              <div className="flex flex-wrap gap-2">
+                <a
+                  href="/login"
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-line bg-surface-high px-4 text-sm font-semibold text-text transition hover:border-muted/60 hover:bg-surface-plus"
+                >
+                  <LogIn className="h-4 w-4" />
+                  Masuk atau daftar akun
+                </a>
+                <form action="/auth/signout" method="post">
+                  <Button
+                    type="submit"
+                    label="Keluar dari mode tamu"
+                    variant="secondary"
+                    icon={<LogOut className="h-4 w-4" />}
+                    className="h-10"
+                  />
+                </form>
+              </div>
+              <p className="text-[11px] leading-relaxed text-muted">
+                Keluar dari mode tamu hanya menutup sesi tamu dan kembali ke
+                halaman login; data di browser ini tetap tersimpan.
+              </p>
+            </>
+          )}
+
+          <p className="text-[11px] leading-relaxed text-muted">
+            {viewer.userId
+              ? "Profil, aktivitas, rencana, dan chat tersimpan di Supabase dengan cache localStorage. Token Strava tetap di server."
+              : "Profil, aktivitas, rencana, dan chat disimpan di localStorage perangkat ini. Token Strava tetap di server."}
+          </p>
+        </Card>
+      </section>
+
+      <section>
+        <SectionHeader
+          title="Sinkronisasi cloud"
+          trailing={
+            <Pill
+              label={
+                !cloudEnabled
+                  ? "Nonaktif"
+                  : cloudState === "error"
+                    ? "Tertunda"
+                    : cloudState === "saved"
+                      ? "Aktif"
+                      : "Memproses"
+              }
+              tone={
+                !cloudEnabled
+                  ? "warn"
+                  : cloudState === "error"
+                    ? "danger"
+                    : cloudState === "saved"
+                      ? "ok"
+                      : "cyan"
+              }
+            />
+          }
+        />
+        <Card className="space-y-3.5 p-4">
+          <div className="flex items-start gap-3">
+            <span
+              className={cn(
+                "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl",
+                cloudEnabled ? "bg-ok/10 text-ok" : "bg-warn/10 text-warn",
+              )}
+            >
+              {cloudEnabled ? (
+                <Cloud className="h-5 w-5" />
+              ) : (
+                <CloudOff className="h-5 w-5" />
+              )}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-text">{cloudTitle}</p>
+              <p className="mt-1 text-xs leading-relaxed text-muted">
+                {cloudDetail}
+              </p>
+            </div>
+          </div>
+
+          {cloudEnabled && cloudError ? (
+            <div className="flex items-start gap-2 rounded-xl border border-danger/35 bg-danger/10 px-3 py-2.5">
+              <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
+              <p className="text-[11px] leading-relaxed text-danger">
+                {cloudError}
+              </p>
+            </div>
+          ) : null}
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            {cloudEnabled ? (
+              <Button
+                label={cloudState === "saving" ? "Menyimpan…" : "Sinkronkan sekarang"}
+                variant="secondary"
+                icon={<RefreshCw className="h-4 w-4" />}
+                onClick={onCloudSync}
+                disabled={cloudState === "loading" || cloudState === "saving"}
+                className="h-10"
+              />
+            ) : (
               <a
                 href="/login"
                 className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-line bg-surface-high px-4 text-sm font-semibold text-text transition hover:border-muted/60 hover:bg-surface-plus"
               >
                 <LogIn className="h-4 w-4" />
-                Masuk dengan Google
+                Masuk atau daftar akun
               </a>
-            </>
-          )}
+            )}
+            <p className="text-[11px] text-muted">
+              {cloudEnabled
+                ? `Terakhir sinkron: ${formatSyncMoment(lastCloudSync)}`
+                : "Aktifkan dengan masuk ke akunmu."}
+            </p>
+          </div>
 
-          <p className="text-[11px] leading-relaxed text-muted">
-            Profil, aktivitas, rencana, dan chat tetap disimpan di localStorage
-            browser. Hanya token Strava yang disimpan di server.
+          <p className="border-t border-line pt-3 text-[11px] leading-relaxed text-muted">
+            Setiap akun hanya bisa membaca datanya sendiri lewat Row Level
+            Security Supabase. Browser menyimpan cache agar aplikasi tetap jalan
+            saat offline; perubahan yang tertunda diunggah otomatis saat
+            koneksi kembali.
           </p>
         </Card>
       </section>
@@ -679,12 +829,15 @@ function SettingsViewInner(
               <p className="text-sm font-semibold text-text">Penyimpanan</p>
             </div>
             <p className="mt-2 text-xs leading-relaxed text-muted">
-              Semua data tersimpan di localStorage browser. Menghapus data
-              browser akan menghilangkan profil dan rencana.
+              {viewer.userId
+                ? "Data akun tersimpan di Supabase dan di-cache di browser ini. Buka di perangkat lain dengan akun yang sama."
+                : "Data tersimpan di localStorage perangkat ini. Masuk atau daftar akun agar tersimpan di cloud."}
             </p>
             <div className="mt-3 flex items-center gap-1.5 text-[11px] text-muted">
               <ShieldCheck className="h-3.5 w-3.5 text-ok" />
-              Tidak ada sinkronisasi antar perangkat.
+              {viewer.userId
+                ? "Tersinkron antar perangkat lewat akunmu."
+                : "Belum ada sinkronisasi antar perangkat."}
             </div>
           </Card>
         </div>
@@ -699,7 +852,9 @@ function SettingsViewInner(
               <p className="text-sm font-semibold text-text">Hapus semua data</p>
               <p className="mt-1 text-xs leading-relaxed text-muted">
                 Menghapus profil, aktivitas, rencana, dan riwayat chat dari
-                browser ini. Tindakan tidak bisa dibatalkan.
+                {viewer.userId
+                  ? " perangkat ini dan cloud. Tindakan tidak bisa dibatalkan."
+                  : " browser ini. Tindakan tidak bisa dibatalkan."}
               </p>
               {confirmReset ? (
                 <div className="mt-3 flex flex-wrap gap-2">

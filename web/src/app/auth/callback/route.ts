@@ -2,13 +2,25 @@ import { NextResponse, type NextRequest } from "next/server";
 import { friendlyAuthError, safeNextPath } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 
+const OTP_TYPES = new Set([
+  "signup",
+  "invite",
+  "magiclink",
+  "recovery",
+  "email_change",
+  "email",
+]);
+
 /**
- * Supabase mengembalikan ?code=... setelah izin Google diberikan.
- * Code ditukar menjadi sesi cookie di server, lalu pengguna diarahkan ke app.
+ * Supabase mengembalikan ?code=... (PKCE) atau ?token_hash=...&type=...
+ * setelah konfirmasi email atau izin OAuth. Keduanya ditukar menjadi sesi
+ * cookie di server, lalu pengguna diarahkan ke aplikasi.
  */
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const code = searchParams.get("code");
+  const tokenHash = searchParams.get("token_hash");
+  const otpType = searchParams.get("type");
   const next = safeNextPath(searchParams.get("next"));
   const providerError =
     searchParams.get("error_description") ??
@@ -19,18 +31,29 @@ export async function GET(request: NextRequest) {
     return loginError(request, providerError);
   }
 
-  if (!code) {
-    return loginError(
-      request,
-      "Kode otorisasi Google tidak ditemukan. Coba login ulang.",
-    );
-  }
-
   try {
     const supabase = await createClient();
-    const { error } = await supabase.auth.exchangeCodeForSession(code);
-    if (error) {
-      return loginError(request, error.message);
+
+    if (code) {
+      const { error } = await supabase.auth.exchangeCodeForSession(code);
+      if (error) return loginError(request, error.message);
+    } else if (tokenHash && otpType && OTP_TYPES.has(otpType)) {
+      const { error } = await supabase.auth.verifyOtp({
+        type: otpType as
+          | "signup"
+          | "invite"
+          | "magiclink"
+          | "recovery"
+          | "email_change"
+          | "email",
+        token_hash: tokenHash,
+      });
+      if (error) return loginError(request, error.message);
+    } else {
+      return loginError(
+        request,
+        "Kode konfirmasi tidak ditemukan. Coba masuk ulang atau minta email baru.",
+      );
     }
 
     const response = NextResponse.redirect(new URL(next, request.url));

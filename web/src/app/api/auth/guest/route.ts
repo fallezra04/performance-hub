@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 
 /**
- * Mode tamu menjaga aplikasi tetap bisa dipakai saat provider Google belum
- * diaktifkan. Cookie ini membuat halaman utama tidak mengarahkan ke /login.
+ * Mode tamu menjaga aplikasi tetap bisa dipakai tanpa akun. Cookie ini membuat
+ * halaman utama tidak mengarahkan ke /login.
  */
 export async function POST(request: Request) {
   const response = NextResponse.redirect(new URL("/", request.url), {
