@@ -71,11 +71,51 @@ export const serverConfig = {
   },
 };
 
+function firstHeader(value: string | null): string {
+  return value?.split(",")[0]?.trim() ?? "";
+}
+
+const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"]);
+
+function hostnameOf(value: string): string {
+  try {
+    return new URL(value).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function isLocalBase(value: string): boolean {
+  return LOCAL_HOSTNAMES.has(hostnameOf(value));
+}
+
+/**
+ * URL publik aplikasi yang aman dipakai untuk redirect dan tautan balik.
+ *
+ * `request.url` di Next.js memakai host internal server (misalnya
+ * localhost:3000 atau 0.0.0.0:3000), bukan host yang dipakai pengunjung.
+ * Karena itu host diambil dari header Host / X-Forwarded-Host supaya tautan
+ * tetap benar saat aplikasi dibuka dari HP lewat Wi-Fi maupun dari domain
+ * publik (Vercel).
+ */
 export function baseUrlFrom(request: Request): string {
-  const configured = read("PUBLIC_BASE_URL").replace(/\/+$/, "");
-  if (configured) return configured;
   const url = new URL(request.url);
-  return `${url.protocol}//${url.host}`;
+  const forwardedHost = firstHeader(request.headers.get("x-forwarded-host"));
+  const host = forwardedHost || request.headers.get("host")?.trim() || url.host;
+  const forwardedProto = firstHeader(request.headers.get("x-forwarded-proto"));
+  const protocol = forwardedProto || url.protocol.replace(/:$/, "") || "http";
+  const requestBase = `${protocol}://${host}`;
+
+  const configured = read("PUBLIC_BASE_URL").replace(/\/+$/, "");
+  if (!configured) return requestBase;
+  if (!hostnameOf(configured)) return requestBase;
+
+  // PUBLIC_BASE_URL lokal hanya masuk akal sebagai penanda pengembangan.
+  // Selalu pakai origin yang benar-benar dipakai pengunjung (localhost:3000,
+  // IP LAN, atau domain publik) agar redirect tidak salah alamat.
+  if (isLocalBase(configured)) return requestBase;
+
+  return configured;
 }
 
 export function requireStravaConfig() {

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Performance Hub">
+  <rect width="64" height="64" rx="14" fill="#0b0f14"/>
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="none" stroke="#263241" stroke-width="3"/>
+  <path
+    d="M12 34h9l4-12 7 24 5-16 4 4h11"
+    fill="none"
+    stroke="#c8ff3d"
+    stroke-width="6.2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

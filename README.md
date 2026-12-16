@@ -106,11 +106,15 @@ Tanpa kredensial Strava, buat profil lalu pilih **Pakai data demo** di layar kon
 
 ### Mencoba dari HP
 
-Pastikan HP dan komputer berada di jaringan Wi-Fi yang sama, lalu buka alamat **Network** yang dicetak `next dev` (mis. `http://192.168.100.43:3000`).
+Pastikan HP dan komputer berada di jaringan Wi-Fi yang sama, lalu buka alamat **Network** yang dicetak `next dev` (mis. `http://192.168.100.17:3000`, bukan `localhost`).
 
-Next.js memblokir aset dev (`/_next/*`) dari origin selain localhost, sehingga halaman akan tampil kosong tanpa JavaScript. Karena itu `web/next.config.ts` mengumpulkan sendiri semua alamat IPv4 mesin dan memasukkannya ke `allowedDevOrigins`; cukup jalankan ulang `npm run dev` setelah IP berubah. Untuk domain tunnel atau hostname lain, isi `ALLOWED_DEV_ORIGINS` (dipisah koma, tanpa `http://` dan tanpa port).
+- `next dev` mendengarkan semua antarmuka jaringan. Bila halaman sama sekali tidak terbuka, periksa firewall Windows untuk `node.exe` pada profil jaringan yang aktif (Private/Public), dan pastikan router tidak mengaktifkan *client/AP isolation*.
+- Next.js memblokir aset dev (`/_next/*`) dari origin selain localhost, sehingga halaman tampil kosong tanpa JavaScript. `web/next.config.ts` mengumpulkan sendiri semua alamat IPv4 mesin plus nama komputer (`http://nama-pc:3000` dan `http://nama-pc.local:3000`) ke `allowedDevOrigins`; cukup jalankan ulang `npm run dev` setelah IP berubah. Untuk domain tunnel atau hostname lain, isi `ALLOWED_DEV_ORIGINS` (dipisah koma, tanpa `http://` dan tanpa port).
+- Login email/password, tombol **Lanjut sebagai tamu**, dan **Keluar** selalu memakai host yang sedang dibuka. Sebelumnya redirect server memakai `localhost`, sehingga di HP tombol tamu/keluar berakhir di alamat `localhost` milik HP itu sendiri.
+- Cek cepat dari HP: buka `http://<IP-LAN>:3000/api/health`. Bila JSON `{"ok":true,...}` tampil, jaringan sudah benar dan masalahnya ada di aplikasi; bila tidak, masalahnya di jaringan/firewall.
+- Login lewat `http://` (bukan HTTPS) tetap bekerja karena cookie sesi Supabase tidak memakai flag `secure`; cookie tamu hanya diberi `secure` bila halaman memang dibuka lewat HTTPS.
 
-Pemblokiran ini hanya berlaku saat `next dev`. Pada `npm run build && npm start` aplikasi bisa diakses dari perangkat lain tanpa konfigurasi tambahan, selama firewall mengizinkan port yang dipakai.
+Pemblokiran aset dev hanya berlaku saat `next dev`. Pada `npm run build && npm start` aplikasi bisa diakses dari perangkat lain tanpa konfigurasi tambahan, selama firewall mengizinkan port yang dipakai.
 
 ## Build produksi
 
@@ -120,6 +124,15 @@ npm start
 ```
 
 `npm run build` menjalankan `next build` di workspace `web`. Hasil build diverifikasi pada Next.js 16.4.6.
+
+### Deploy ke Vercel
+
+1. Impor repo GitHub, lalu set **Root Directory** ke `web` (framework terdeteksi otomatis sebagai Next.js).
+2. Isi **Environment Variables** untuk Production (dan Preview): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `AUTH_AUTO_CONFIRM`, plus `GEMINI_API_KEY`/`STRAVA_*` bila dipakai. File `web/.env` tidak ikut ter-commit, jadi variabel harus diisi manual di dashboard.
+3. `PUBLIC_BASE_URL` boleh diisi URL produksi (`https://domain-kamu`), atau dibiarkan kosong. Nilai `localhost` otomatis diabaikan dan diganti host permintaan, sehingga redirect Strava/login tetap benar dari domain mana pun.
+4. Di Supabase → **Authentication → URL Configuration**, set **Site URL** ke domain produksi dan tambahkan `https://domain-kamu/auth/callback` (juga `http://localhost:3000/auth/callback` untuk pengembangan) ke **Redirect URLs**.
+5. **Deployment Protection**: secara default Vercel memberi *Standard Protection* pada URL `*.vercel.app`. Akibatnya semua permintaan (termasuk dari HP) dijawab `302` ke `vercel.com/sso-api` dan aplikasi tidak pernah termuat — ini bukan bug aplikasi. Buka **Project → Settings → Deployment Protection**, lalu matikan *Vercel Authentication* untuk Production (atau gunakan custom domain yang tidak terkena proteksi). Setelah itu `/login` bisa dibuka tanpa login Vercel.
+6. Jika memakai `AUTH_AUTO_CONFIRM=1`, `SUPABASE_SECRET_KEY` wajib ada di server Vercel; bila `0`, atur SMTP Supabase agar email konfirmasi terkirim.
 
 Untuk demo AI tanpa memanggil Gemini, set `MOCK_AI=1` di `web/.env`. Endpoint AI akan mengembalikan draft apa adanya (tetap divalidasi) dan chat memberi balasan contoh.
 
@@ -145,7 +158,7 @@ Model yang sudah tidak tersedia untuk pengguna baru (mis. `gemini-2.5-flash`) ak
 
 | Variabel | Wajib | Keterangan |
 | --- | --- | --- |
-| `PUBLIC_BASE_URL` | live | URL publik aplikasi. Strava redirect ke `<PUBLIC_BASE_URL>/api/strava/callback`. Kosongkan saat lokal agar memakai origin request. |
+| `PUBLIC_BASE_URL` | live | URL publik aplikasi. Dipakai untuk tautan balik Strava (`<PUBLIC_BASE_URL>/api/strava/callback`). Nilai `localhost` diabaikan dan host diambil dari permintaan, jadi aman dibiarkan saat uji LAN atau di Vercel. |
 | `STRAVA_CLIENT_ID` | live | Client ID API application Strava. |
 | `STRAVA_CLIENT_SECRET` | live | Client secret; hanya dibaca di server. |
 | `GEMINI_API_KEY` | opsional | Tanpa key, AI nonaktif dan rencana memakai rule engine. |
@@ -312,6 +325,8 @@ Login email/password diuji end-to-end dengan Chrome headless (17/17 lulus):
 - Password salah → pesan "Email atau password salah."; daftar dengan email yang sama → pesan "Email sudah terdaftar".
 - Tombol **Keluar dari mode tamu** di Pengaturan menghapus cookie tamu dan kembali ke `/login`; halaman utama terkunci lagi sesudahnya.
 - Tombol **Lanjut sebagai tamu** tetap berfungsi, tidak ada pageerror/console error tak terduga. User uji dihapus kembali (cascade).
+
+Alur yang sama diuji dari origin LAN (emulasi Pixel 7, `http://<IP-LAN>:3100`, 8/8 lulus): daftar, sesi bertahan setelah reload, cookie Supabase tersimpan di host LAN, tombol **Keluar dari akun** kembali ke `/login` di host LAN, halaman utama terkunci sesudahnya, tombol tamu diarahkan ke host LAN (bukan `localhost`), dan tidak ada 404 aset (`favicon.ico`/`icon.svg` tersedia).
 
 Sinkronisasi cloud diuji end-to-end memakai dua user Supabase sementara dan browser Chrome headless:
 

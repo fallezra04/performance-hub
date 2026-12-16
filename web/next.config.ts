@@ -1,5 +1,5 @@
 import type { NextConfig } from "next";
-import { networkInterfaces } from "node:os";
+import { hostname, networkInterfaces } from "node:os";
 
 /**
  * Next.js memblokir aset dev (/_next/*) dari origin selain localhost.
@@ -7,7 +7,9 @@ import { networkInterfaces } from "node:os";
  * sehingga halaman tampil kosong karena JavaScript tidak pernah dimuat.
  *
  * Kumpulkan semua IPv4 non-internal secara otomatis agar tidak perlu mengubah
- * config setiap kali IP LAN berubah (mis. DHCP memberi alamat baru).
+ * config setiap kali IP LAN berubah (mis. DHCP memberi alamat baru). Nama
+ * komputer juga didaftarkan supaya URL seperti http://nama-pc:3000 atau
+ * http://nama-pc.local:3000 tetap bisa memuat aset dev.
  */
 function localNetworkHosts(): string[] {
   const hosts = new Set<string>();
@@ -15,6 +17,11 @@ function localNetworkHosts(): string[] {
     for (const entry of entries ?? []) {
       if (entry.family === "IPv4" && !entry.internal) hosts.add(entry.address);
     }
+  }
+  const name = hostname().trim().toLowerCase();
+  if (name) {
+    hosts.add(name);
+    hosts.add(`${name}.local`);
   }
   return [...hosts];
 }

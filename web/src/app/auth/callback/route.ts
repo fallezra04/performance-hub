@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { friendlyAuthError, safeNextPath } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { baseUrlFrom } from "@/server/config";
 
 const OTP_TYPES = new Set([
   "signup",
@@ -56,7 +57,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const response = NextResponse.redirect(new URL(next, request.url));
+    const response = NextResponse.redirect(new URL(next, baseUrlFrom(request)));
     response.cookies.set("ph_guest", "", { maxAge: 0, path: "/" });
     return response;
   } catch (error) {
@@ -68,7 +69,7 @@ export async function GET(request: NextRequest) {
 }
 
 function loginError(request: NextRequest, raw: string) {
-  const url = new URL("/login", request.url);
+  const url = new URL("/login", baseUrlFrom(request));
   url.searchParams.set("error", friendlyAuthError(raw));
   return NextResponse.redirect(url);
 }
