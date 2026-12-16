@@ -16,6 +16,7 @@ export async function GET(request: Request) {
     ok: true,
     version: "2.0.0",
     ai: serverConfig.aiMode,
+    strava: serverConfig.hasStrava ? "configured" : "disabled",
     auth: { configured: isSupabaseAuthConfigured() },
     storage,
     supabase,

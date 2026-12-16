@@ -1,4 +1,5 @@
 import path from "node:path";
+import { AppError } from "./http";
 
 function read(name: string, fallback = ""): string {
   const raw = process.env[name];
@@ -123,7 +124,12 @@ export function requireStravaConfig() {
   if (!serverConfig.stravaClientId) missing.push("STRAVA_CLIENT_ID");
   if (!serverConfig.stravaClientSecret) missing.push("STRAVA_CLIENT_SECRET");
   if (missing.length > 0) {
-    throw new Error(`Konfigurasi Strava belum lengkap: ${missing.join(", ")}`);
+    throw new AppError(
+      503,
+      "STRAVA_NOT_CONFIGURED",
+      `Konfigurasi Strava belum lengkap: ${missing.join(", ")}. ` +
+        "Tambahkan sebagai environment variable di server (mis. Vercel → Settings → Environment Variables), lalu redeploy.",
+    );
   }
   return {
     clientId: serverConfig.stravaClientId,

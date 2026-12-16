@@ -129,7 +129,11 @@ npm start
 
 1. Impor repo GitHub, lalu set **Root Directory** ke `web` (framework terdeteksi otomatis sebagai Next.js).
 2. Isi **Environment Variables** untuk Production (dan Preview): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `AUTH_AUTO_CONFIRM`, plus `GEMINI_API_KEY`/`STRAVA_*` bila dipakai. File `web/.env` tidak ikut ter-commit, jadi variabel harus diisi manual di dashboard.
+   - Nama variabel harus sama persis: `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET`, `GEMINI_API_KEY`.
+   - Setelah menambah atau mengubah environment variable, **Redeploy** (Deployments → ⋯ → Redeploy). Deployment lama tetap memakai env lama.
+   - Cek cepat: `https://domain-kamu/api/health` harus menampilkan `"strava":"configured"` dan `"ai":"configured"`. Bila `"strava":"disabled"`, tombol Hubungkan Strava akan kembali ke aplikasi dengan pesan "Konfigurasi Strava belum lengkap: …".
 3. `PUBLIC_BASE_URL` boleh diisi URL produksi (`https://domain-kamu`), atau dibiarkan kosong. Nilai `localhost` otomatis diabaikan dan diganti host permintaan, sehingga redirect Strava/login tetap benar dari domain mana pun.
+   - Di [strava.com/settings/api](https://www.strava.com/settings/api), isi **Authorization Callback Domain** dengan host produksi tanpa `https://` dan tanpa path (mis. `nama-proyek.vercel.app` atau `domain-kamu`). Bila hanya diisi `localhost`, callback dari domain Vercel akan ditolak Strava.
 4. Di Supabase → **Authentication → URL Configuration**, set **Site URL** ke domain produksi dan tambahkan `https://domain-kamu/auth/callback` (juga `http://localhost:3000/auth/callback` untuk pengembangan) ke **Redirect URLs**.
 5. **Deployment Protection**: secara default Vercel memberi *Standard Protection* pada URL `*.vercel.app`. Akibatnya semua permintaan (termasuk dari HP) dijawab `302` ke `vercel.com/sso-api` dan aplikasi tidak pernah termuat — ini bukan bug aplikasi. Buka **Project → Settings → Deployment Protection**, lalu matikan *Vercel Authentication* untuk Production (atau gunakan custom domain yang tidak terkena proteksi). Setelah itu `/login` bisa dibuka tanpa login Vercel.
 6. Jika memakai `AUTH_AUTO_CONFIRM=1`, `SUPABASE_SECRET_KEY` wajib ada di server Vercel; bila `0`, atur SMTP Supabase agar email konfirmasi terkirim.
