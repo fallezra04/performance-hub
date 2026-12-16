@@ -132,8 +132,9 @@ npm start
    - Nama variabel harus sama persis: `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET`, `GEMINI_API_KEY`.
    - Setelah menambah atau mengubah environment variable, **Redeploy** (Deployments → ⋯ → Redeploy). Deployment lama tetap memakai env lama.
    - Cek cepat: `https://domain-kamu/api/health` harus menampilkan `"strava":"configured"` dan `"ai":"configured"`. Bila `"strava":"disabled"`, tombol Hubungkan Strava akan kembali ke aplikasi dengan pesan "Konfigurasi Strava belum lengkap: …".
+   - Alternatif tanpa menyalin manual: login sekali (`npx vercel login`), link project (`cd web; npx vercel link`), lalu jalankan `powershell -File scripts/push-vercel-env.ps1` dari root repo. Script membaca `web/.env` dan mengirim 12 variabel (Strava, Gemini, Supabase, auth) ke Production dan Preview; nilai ditampilkan tersamar. Pakai `-DryRun` untuk melihat daftarnya lebih dulu.
 3. `PUBLIC_BASE_URL` boleh diisi URL produksi (`https://domain-kamu`), atau dibiarkan kosong. Nilai `localhost` otomatis diabaikan dan diganti host permintaan, sehingga redirect Strava/login tetap benar dari domain mana pun.
-   - Di [strava.com/settings/api](https://www.strava.com/settings/api), isi **Authorization Callback Domain** dengan host produksi tanpa `https://` dan tanpa path (mis. `nama-proyek.vercel.app` atau `domain-kamu`). Bila hanya diisi `localhost`, callback dari domain Vercel akan ditolak Strava.
+   - Di [strava.com/settings/api](https://www.strava.com/settings/api), isi **Authorization Callback Domain** dengan host produksi tanpa `https://` dan tanpa path (mis. `nama-proyek.vercel.app` atau `domain-kamu`). Bila hanya diisi `localhost`, callback dari domain Vercel akan ditolak Strava. Pakai domain **Production**, karena URL *preview* berubah setiap deploy sehingga tidak bisa dipakai sebagai callback tetap.
 4. Di Supabase → **Authentication → URL Configuration**, set **Site URL** ke domain produksi dan tambahkan `https://domain-kamu/auth/callback` (juga `http://localhost:3000/auth/callback` untuk pengembangan) ke **Redirect URLs**.
 5. **Deployment Protection**: secara default Vercel memberi *Standard Protection* pada URL `*.vercel.app`. Akibatnya semua permintaan (termasuk dari HP) dijawab `302` ke `vercel.com/sso-api` dan aplikasi tidak pernah termuat — ini bukan bug aplikasi. Buka **Project → Settings → Deployment Protection**, lalu matikan *Vercel Authentication* untuk Production (atau gunakan custom domain yang tidak terkena proteksi). Setelah itu `/login` bisa dibuka tanpa login Vercel.
 6. Jika memakai `AUTH_AUTO_CONFIRM=1`, `SUPABASE_SECRET_KEY` wajib ada di server Vercel; bila `0`, atur SMTP Supabase agar email konfirmasi terkirim.
@@ -182,6 +183,8 @@ Model yang sudah tidak tersedia untuk pengguna baru (mis. `gemini-2.5-flash`) ak
 
 1. Buat API application di <https://www.strava.com/settings/api>.
 2. Set **Authorization Callback Domain** ke host aplikasi. Strava menolak `localhost`, jadi untuk pengujian gunakan tunnel HTTPS (mis. `cloudflared tunnel --url http://localhost:3000`) dan set `PUBLIC_BASE_URL` ke URL tunnel.
+   - Untuk memastikan host mana yang harus diisi, buka `https://<domain-kamu>/api/strava/authorize?key=demo-browser-key&dry=1`; respons JSON menampilkan `callbackDomain`. Isi kolom Strava dengan nilai itu (tanpa `https://`, tanpa path).
+   - Bila Strava menjawab `{"resource":"Application","field":"redirect_uri","code":"invalid"}`, artinya `callbackDomain` di atas belum sama dengan isi setelan Strava.
 3. Setelah izin diberikan, browser kembali ke halaman utama, aplikasi menandai Strava terhubung, lalu menyinkronkan aktivitas.
 
 ### Supabase

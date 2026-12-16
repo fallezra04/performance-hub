@@ -72,11 +72,16 @@ function normalizeToken(
   };
 }
 
+/** URL callback yang dikirim ke Strava; host-nya harus sama dengan Authorization Callback Domain di setelan Strava. */
+export function callbackUrlFrom(baseUrl: string): string {
+  return `${baseUrl.replace(/\/+$/, "")}/api/strava/callback`;
+}
+
 export function buildAuthorizeUrl(key: string, baseUrl: string): string {
   const { clientId } = requireStravaConfig();
   const params = new URLSearchParams({
     client_id: clientId,
-    redirect_uri: `${baseUrl}/api/strava/callback`,
+    redirect_uri: callbackUrlFrom(baseUrl),
     response_type: "code",
     approval_prompt: "auto",
     scope: STRAVA_SCOPE,
