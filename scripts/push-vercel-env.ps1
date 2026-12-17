@@ -101,7 +101,8 @@ foreach ($target in $Targets) {
 
     if ($LASTEXITCODE -eq 0) {
       Write-Host " ok"
-    } else {
+    }
+    else {
       Write-Host " GAGAL"
       $failed += "$target/$name"
     }
